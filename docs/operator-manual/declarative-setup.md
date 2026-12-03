@@ -579,7 +579,7 @@ Argo CD components (such as `argocd-application-controller` and `argocd-server`)
 
 These credentials are used by the AWS SDK to assume the IAM role specified in `awsAuthConfig`.
 
-#### Example: Inject credentials via Kubernetes Secret
+### Example: Inject credentials via Kubernetes Secret
 
 ```yaml
 apiVersion: v1
