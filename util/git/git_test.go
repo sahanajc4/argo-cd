@@ -391,24 +391,14 @@ func TestNormalizeGitURLPatternForMatching(t *testing.T) {
 			want: "https://github.com/org/xqmark0z-?",
 		},
 		{
-			name: "query-bearing HTTPS pattern trims .git before query",
-			in:   "https://git.example.com/org/repo.git?ref=main",
+			name: "pattern with ? wildcard before key=val.git trims .git suffix as wildcard",
+			in:   "https://git.example.com/org/repo?ref=main.git",
 			want: "https://git.example.com/org/repo?ref=main",
 		},
 		{
-			name: "host ? wildcard combined with query trims .git before query",
-			in:   "https://git-?.example.com/org/repo.git?ref=main",
-			want: "https://git-?.example.com/org/repo?ref=main",
-		},
-		{
-			name: "path ? wildcard combined with query trims .git before query",
-			in:   "https://github.com/org/repo-?.git?ref=main",
-			want: "https://github.com/org/repo-??ref=main",
-		},
-		{
-			name: "query value containing ? wildcard trims path .git",
-			in:   "https://git.example.com/org/repo.git?ref=v?",
-			want: "https://git.example.com/org/repo?ref=v?",
+			name: "host ? wildcard combined with ? in path trims .git suffix",
+			in:   "https://git-?.example.com/org/repo-?.git",
+			want: "https://git-?.example.com/org/repo-?",
 		},
 		{
 			name: "path ? wildcard followed by = trims .git suffix",
@@ -436,85 +426,6 @@ func TestNormalizeGitURLPatternForMatching(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want, NormalizeGitURLPatternForMatching(tt.in))
-		})
-	}
-}
-
-func TestNormalizeGitURLPatternsForMatching(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		in   string
-		want []string
-	}{
-		{
-			name: "ambiguous path wildcard with text and = yields wildcard and escaped-query forms",
-			in:   "https://git.example.com/org/repo-?x=prod.git",
-			want: []string{"https://git.example.com/org/repo-?x=prod", `https://git.example.com/org/repo-\?x=prod.git`},
-		},
-		{
-			name: "ambiguous query-like pattern yields wildcard and escaped-query forms",
-			in:   "https://git.example.com/org/repo?ref=main.git",
-			want: []string{"https://git.example.com/org/repo?ref=main", `https://git.example.com/org/repo\?ref=main.git`},
-		},
-		{
-			name: "path ? wildcard immediately before = returns wildcard and escaped-query forms",
-			in:   "https://git.example.com/org/repo-?=prod.git",
-			want: []string{"https://git.example.com/org/repo-?=prod", `https://git.example.com/org/repo-\?=prod.git`},
-		},
-		{
-			name: ".git before ?x=prod.git yields wildcard-trimmed and escaped-query forms",
-			in:   "https://git.example.com/org/repo.git?x=prod.git",
-			want: []string{"https://git.example.com/org/repo.git?x=prod", `https://git.example.com/org/repo\?x=prod.git`},
-		},
-		{
-			name: ".git before query without = yields wildcard and escaped-query forms",
-			in:   "https://git.example.com/org/repo.git?ref",
-			want: []string{"https://git.example.com/org/repo.git?ref", `https://git.example.com/org/repo\?ref`},
-		},
-		{
-			name: "query after .git suffix yields wildcard and escaped-query forms",
-			in:   "https://git.example.com/org/repo.git?ref=main",
-			want: []string{"https://git.example.com/org/repo.git?ref=main", `https://git.example.com/org/repo\?ref=main`},
-		},
-		{
-			name: "authority ? wildcard is excluded from query-delimiter expansion",
-			in:   "https://git-?.example.com/org/repo.git?ref=main",
-			want: []string{"https://git-?.example.com/org/repo.git?ref=main", `https://git-?.example.com/org/repo\?ref=main`},
-		},
-		{
-			name: "query value containing :// does not suppress earlier ? delimiter",
-			in:   "**/org/repo.git?url=https://example.com",
-			want: []string{"**/org/repo.git?url=https://example.com", `**/org/repo\?url=https://example.com`},
-		},
-		{
-			name: "pattern exceeding max ? count returns nil",
-			in:   "https://git.example.com/org/repo" + strings.Repeat("-?", MaxGitURLPatternQuestionMarks+1) + ".git",
-			want: nil,
-		},
-		{
-			name: "pattern at max ? count still expands",
-			in:   "https://git.example.com/org/" + strings.Repeat("?", MaxGitURLPatternQuestionMarks),
-			want: func() []string {
-				base := "https://git.example.com/org/"
-				out := []string{base + strings.Repeat("?", MaxGitURLPatternQuestionMarks)}
-				for i := range MaxGitURLPatternQuestionMarks {
-					out = append(out, base+strings.Repeat("?", i)+`\?`+strings.Repeat("?", MaxGitURLPatternQuestionMarks-i-1))
-				}
-				return out
-			}(),
-		},
-		{
-			name: "invalid host character class returns nil",
-			in:   "https://git-?[abc].example.com/**",
-			want: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, NormalizeGitURLPatternsForMatching(tt.in))
 		})
 	}
 }

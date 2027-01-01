@@ -27,8 +27,6 @@ import (
 	"github.com/argoproj/argo-cd/gitops-engine/v3/pkg/sync/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -36,7 +34,6 @@ import (
 	"k8s.io/client-go/rest"
 
 	argocdcommon "github.com/argoproj/argo-cd/v3/common"
-	"github.com/argoproj/argo-cd/v3/util/git"
 	utilhttp "github.com/argoproj/argo-cd/v3/util/http"
 )
 
@@ -580,52 +577,16 @@ func TestAppProject_IsSourcePermitted(t *testing.T) {
 			isPermitted: true,
 		},
 		{
-			name:        "allow pattern with query .git suffix matches literal source",
+			name:        "allow pattern with ? wildcard before key=val.git trims .git suffix as wildcard",
+			projSources: []string{"https://git.example.com/org/repo?ref=main.git"},
+			appSource:   "https://git.example.com/org/repo-ref=main.git",
+			isPermitted: true,
+		},
+		{
+			name:        "allow pattern with ? wildcard does not treat query delimiter specially",
 			projSources: []string{"https://git.example.com/org/repo?ref=main.git"},
 			appSource:   "https://git.example.com/org/repo?ref=main.git",
-			isPermitted: true,
-		},
-		{
-			name:        "allow pattern with .git before ? wildcard and = trims path .git",
-			projSources: []string{"https://git.example.com/org/repo.git?x=prod.git"},
-			appSource:   "https://git.example.com/org/repo.gitax=prod.git",
-			isPermitted: true,
-		},
-		{
-			name:        "allow pattern with .git before query without = matches literal source",
-			projSources: []string{"https://git.example.com/org/repo.git?ref"},
-			appSource:   "https://git.example.com/org/repo.git?ref",
-			isPermitted: true,
-		},
-		{
-			name:        "allow pattern with .git before query without = does not match dash separator",
-			projSources: []string{"https://git.example.com/org/repo.git?ref"},
-			appSource:   "https://git.example.com/org/repo-ref",
 			isPermitted: false,
-		},
-		{
-			name:        "allow pattern with .git before key=value query matches normalized source",
-			projSources: []string{"https://git.example.com/org/repo.git?ref=main"},
-			appSource:   "https://git.example.com/org/repo?ref=main",
-			isPermitted: true,
-		},
-		{
-			name:        "allow relative pattern with query containing :// matches source",
-			projSources: []string{"**/org/repo.git?url=https://example.com"},
-			appSource:   "https://host/org/repo.git?url=https://example.com",
-			isPermitted: true,
-		},
-		{
-			name:        "over-limit allow pattern does not permit normal repository",
-			projSources: []string{"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)},
-			appSource:   "https://git.example.com/org/repo",
-			isPermitted: false,
-		},
-		{
-			name:        "over-limit allow pattern permits only sources normalizing to empty string",
-			projSources: []string{"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)},
-			appSource:   "://invalid",
-			isPermitted: true,
 		},
 		{
 			name:        "SCP allow pattern with ? in host matches SCP source",
@@ -709,27 +670,11 @@ func TestAppProject_IsNegatedSourcePermitted(t *testing.T) {
 	}, {
 		projSources: []string{"*", "!https://git-?[abc].example.com/**"}, appSource: "https://git-aa.example.com/org/repo", isPermitted: false,
 	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref=main"}, appSource: "https://git.example.com/org/repo.git?ref=main", isPermitted: false,
-	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref=main"}, appSource: "https://git.example.com/org/other.git?ref=main", isPermitted: true,
-	}, {
-		projSources: []string{"*", "!https://git-?.example.com/org/repo.git?ref=main"}, appSource: "https://git-a.example.com/org/repo.git?ref=main", isPermitted: false,
-	}, {
 		projSources: []string{"*", "!https://git.example.com/org/repo-?=prod.git"}, appSource: "https://git.example.com/org/repo-a=prod.git", isPermitted: false,
 	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo?ref=main.git"}, appSource: "https://git.example.com/org/repo?ref=main.git", isPermitted: false,
+		projSources: []string{"*", "!https://git.example.com/org/repo?ref=main.git"}, appSource: "https://git.example.com/org/repo-ref=main.git", isPermitted: false,
 	}, {
 		projSources: []string{"*", "!https://git.example.com/org/repo-?x=prod.git"}, appSource: "https://git.example.com/org/repo-ax=prod.git", isPermitted: false,
-	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo.git?x=prod.git"}, appSource: "https://git.example.com/org/repo.gitax=prod.git", isPermitted: false,
-	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref"}, appSource: "https://git.example.com/org/repo.git?ref", isPermitted: false,
-	}, {
-		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref"}, appSource: "https://git.example.com/org/repo-ref", isPermitted: true,
-	}, {
-		projSources: []string{"*", "!**/org/repo.git?url=https://example.com"}, appSource: "https://host/org/repo.git?url=https://example.com", isPermitted: false,
-	}, {
-		projSources: []string{"*", "!https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)}, appSource: "https://git.example.com/org/repo", isPermitted: false,
 	}}
 
 	for _, data := range testData {
@@ -1511,25 +1456,11 @@ func TestAppProject_ValidateSources(t *testing.T) {
 		"!https://github.com/org/repo-?.git",
 		"git@git-?.example.com:org/**",
 		"!ssh://git@git.example.com:2222/**",
-		"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks),
 	}
 	for _, goodName := range goodSources {
 		p.Spec.SourceRepos = []string{goodName}
 		err = p.ValidateProject()
 		require.NoError(t, err, "expected no error for valid source %q", goodName)
-	}
-
-	overLimitSources := []string{
-		"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1),
-		"!https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1),
-	}
-	for _, overLimitName := range overLimitSources {
-		p.Spec.SourceRepos = []string{overLimitName}
-		err = p.ValidateProject()
-		require.Error(t, err, "expected error for over-limit source %q", overLimitName)
-		assert.Equal(t, codes.InvalidArgument, status.Code(err))
-		assert.Contains(t, err.Error(), strconv.Itoa(git.MaxGitURLPatternQuestionMarks))
-		assert.NotContains(t, err.Error(), "invalid URL format")
 	}
 
 	duplicateSources := []string{
