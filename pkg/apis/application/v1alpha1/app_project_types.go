@@ -227,6 +227,9 @@ func (proj *AppProject) ValidateProject() error {
 		}
 
 		pattern := strings.TrimPrefix(src, "!")
+		if strings.Count(pattern, "?") > git.MaxGitURLPatternQuestionMarks {
+			return status.Errorf(codes.InvalidArgument, "source repository '%s' exceeds maximum of %d '?' characters", src, git.MaxGitURLPatternQuestionMarks)
+		}
 		if len(git.NormalizeGitURLPatternsForMatching(pattern)) == 0 {
 			return status.Errorf(codes.InvalidArgument, "source repository has an invalid URL format, '%s'", src)
 		}

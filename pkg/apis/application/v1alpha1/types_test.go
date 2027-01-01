@@ -27,6 +27,8 @@ import (
 	"github.com/argoproj/argo-cd/gitops-engine/v3/pkg/sync/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -34,6 +36,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	argocdcommon "github.com/argoproj/argo-cd/v3/common"
+	"github.com/argoproj/argo-cd/v3/util/git"
 	utilhttp "github.com/argoproj/argo-cd/v3/util/http"
 )
 
@@ -607,6 +610,24 @@ func TestAppProject_IsSourcePermitted(t *testing.T) {
 			isPermitted: true,
 		},
 		{
+			name:        "allow relative pattern with query containing :// matches source",
+			projSources: []string{"**/org/repo.git?url=https://example.com"},
+			appSource:   "https://host/org/repo.git?url=https://example.com",
+			isPermitted: true,
+		},
+		{
+			name:        "over-limit allow pattern does not permit normal repository",
+			projSources: []string{"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)},
+			appSource:   "https://git.example.com/org/repo",
+			isPermitted: false,
+		},
+		{
+			name:        "over-limit allow pattern permits only sources normalizing to empty string",
+			projSources: []string{"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)},
+			appSource:   "://invalid",
+			isPermitted: true,
+		},
+		{
 			name:        "SCP allow pattern with ? in host matches SCP source",
 			projSources: []string{"git@git-?.example.com:org/**"},
 			appSource:   "git@git-a.example.com:org/repo.git",
@@ -705,6 +726,10 @@ func TestAppProject_IsNegatedSourcePermitted(t *testing.T) {
 		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref"}, appSource: "https://git.example.com/org/repo.git?ref", isPermitted: false,
 	}, {
 		projSources: []string{"*", "!https://git.example.com/org/repo.git?ref"}, appSource: "https://git.example.com/org/repo-ref", isPermitted: true,
+	}, {
+		projSources: []string{"*", "!**/org/repo.git?url=https://example.com"}, appSource: "https://host/org/repo.git?url=https://example.com", isPermitted: false,
+	}, {
+		projSources: []string{"*", "!https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1)}, appSource: "https://git.example.com/org/repo", isPermitted: false,
 	}}
 
 	for _, data := range testData {
@@ -1486,11 +1511,25 @@ func TestAppProject_ValidateSources(t *testing.T) {
 		"!https://github.com/org/repo-?.git",
 		"git@git-?.example.com:org/**",
 		"!ssh://git@git.example.com:2222/**",
+		"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks),
 	}
 	for _, goodName := range goodSources {
 		p.Spec.SourceRepos = []string{goodName}
 		err = p.ValidateProject()
 		require.NoError(t, err, "expected no error for valid source %q", goodName)
+	}
+
+	overLimitSources := []string{
+		"https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1),
+		"!https://git.example.com/org/" + strings.Repeat("?", git.MaxGitURLPatternQuestionMarks+1),
+	}
+	for _, overLimitName := range overLimitSources {
+		p.Spec.SourceRepos = []string{overLimitName}
+		err = p.ValidateProject()
+		require.Error(t, err, "expected error for over-limit source %q", overLimitName)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Contains(t, err.Error(), strconv.Itoa(git.MaxGitURLPatternQuestionMarks))
+		assert.NotContains(t, err.Error(), "invalid URL format")
 	}
 
 	duplicateSources := []string{

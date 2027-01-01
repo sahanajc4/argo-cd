@@ -219,6 +219,11 @@ func TestNormalizeGitURL(t *testing.T) {
 			want: "ssh://alias.git?x=1",
 		},
 		{
+			name: "ssh with authority-free double-slash path retains scheme for idempotence",
+			in:   "ssh:////.git?ref",
+			want: "ssh:////?ref",
+		},
+		{
 			name: "scp pattern with ? wildcard in hostname rewrites colon",
 			in:   "git@git-?.example.com:org/**",
 			want: "git@git-?.example.com/org/**",
@@ -476,6 +481,28 @@ func TestNormalizeGitURLPatternsForMatching(t *testing.T) {
 			name: "authority ? wildcard is excluded from query-delimiter expansion",
 			in:   "https://git-?.example.com/org/repo.git?ref=main",
 			want: []string{"https://git-?.example.com/org/repo.git?ref=main", `https://git-?.example.com/org/repo\?ref=main`},
+		},
+		{
+			name: "query value containing :// does not suppress earlier ? delimiter",
+			in:   "**/org/repo.git?url=https://example.com",
+			want: []string{"**/org/repo.git?url=https://example.com", `**/org/repo\?url=https://example.com`},
+		},
+		{
+			name: "pattern exceeding max ? count returns nil",
+			in:   "https://git.example.com/org/repo" + strings.Repeat("-?", MaxGitURLPatternQuestionMarks+1) + ".git",
+			want: nil,
+		},
+		{
+			name: "pattern at max ? count still expands",
+			in:   "https://git.example.com/org/" + strings.Repeat("?", MaxGitURLPatternQuestionMarks),
+			want: func() []string {
+				base := "https://git.example.com/org/"
+				out := []string{base + strings.Repeat("?", MaxGitURLPatternQuestionMarks)}
+				for i := range MaxGitURLPatternQuestionMarks {
+					out = append(out, base+strings.Repeat("?", i)+`\?`+strings.Repeat("?", MaxGitURLPatternQuestionMarks-i-1))
+				}
+				return out
+			}(),
 		},
 		{
 			name: "invalid host character class returns nil",

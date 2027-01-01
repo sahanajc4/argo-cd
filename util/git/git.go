@@ -126,6 +126,11 @@ func shouldKeepSSHScheme(repoURL *url.URL) bool {
 	if repoURL.User == nil && repoURL.Path == "" && strings.HasSuffix(repoURL.Host, ".git") {
 		return true
 	}
+	// Keep ssh:// for authority-free URLs whose path starts with "//" (such as ssh:////.git?ref),
+	// otherwise stripping "ssh://" turns "//..." into a scheme-relative network path on re-entry.
+	if repoURL.User == nil && repoURL.Host == "" && strings.HasPrefix(repoURL.Path, "//") {
+		return true
+	}
 	return false
 }
 
@@ -188,22 +193,47 @@ func isQueryDelimiterAt(s string, idx, limit int) bool {
 	return strings.HasSuffix(prefix, ".git") || strings.HasSuffix(prefix, "%2egit") || strings.Contains(segment[eqIdx:], ":")
 }
 
+func isValidURLScheme(scheme string) bool {
+	if scheme == "" {
+		return false
+	}
+	for i := range len(scheme) {
+		b := scheme[i]
+		if b >= 'a' && b <= 'z' {
+			continue
+		}
+		if i > 0 && ((b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func patternAuthorityEnd(lower string) int {
-	if schemeIdx := strings.Index(lower, "://"); schemeIdx != -1 {
+	if schemeIdx := strings.Index(lower, "://"); schemeIdx != -1 && isValidURLScheme(lower[:schemeIdx]) {
 		afterScheme := schemeIdx + 3
 		if slashRel := strings.IndexByte(lower[afterScheme:], '/'); slashRel != -1 {
 			return afterScheme + slashRel
 		}
 		return len(lower)
 	}
-	if yes, _ := IsSSHURL(lower); yes {
-		if sepRel := strings.IndexAny(lower, ":/"); sepRel != -1 {
-			return sepRel
+	// Without a scheme prefix, an SCP host:path colon cannot follow '/' or "://", and any '?'
+	// preceding it must not carry query syntax ('=' or '&').
+	colonIdx := strings.IndexByte(lower, ':')
+	slashIdx := strings.IndexByte(lower, '/')
+	if colonIdx != -1 && !strings.HasPrefix(lower[colonIdx:], "://") && (slashIdx == -1 || colonIdx < slashIdx) {
+		queryIdx := strings.IndexByte(lower[:colonIdx], '?')
+		if queryIdx == -1 || !strings.ContainsAny(lower[queryIdx:colonIdx], "=&") {
+			return colonIdx
 		}
-		return len(lower)
 	}
-	if sepIdx := strings.IndexAny(lower, ":/"); sepIdx != -1 {
-		return sepIdx
+	// Otherwise authority ends at the first '/' only when it precedes any '?' (a '/' after '?'
+	// belongs to the query, as in repo.git?url=https://example.com).
+	if slashIdx != -1 {
+		if queryIdx := strings.IndexByte(lower, '?'); queryIdx == -1 || slashIdx < queryIdx {
+			return slashIdx
+		}
 	}
 	return 0
 }
@@ -293,12 +323,21 @@ func NormalizeGitURLPatternForMatching(pattern string) string {
 	return normalizePatternCandidate(lower, unescaped, limit, splitIdx, false)
 }
 
+// MaxGitURLPatternQuestionMarks bounds the number of '?' characters expanded by
+// NormalizeGitURLPatternsForMatching and permitted in AppProject Spec.SourceRepos entries.
+const MaxGitURLPatternQuestionMarks = 32
+
 // NormalizeGitURLPatternsForMatching returns all distinct normalized forms of an AppProject
 // SourceRepos glob pattern: an all-wildcard form plus one escaped-delimiter query form per '?'
 // between the authority and any '#' fragment so ambiguous patterns match both path-wildcard and
 // query-bearing repository URLs without allowing escaped query delimiters to match other characters.
+// Patterns containing more than MaxGitURLPatternQuestionMarks '?' characters return nil.
 func NormalizeGitURLPatternsForMatching(pattern string) []string {
-	if !strings.Contains(pattern, "?") {
+	qCount := strings.Count(pattern, "?")
+	if qCount > MaxGitURLPatternQuestionMarks {
+		return nil
+	}
+	if qCount == 0 {
 		norm := NormalizeGitURLForMatching(pattern)
 		if norm == "" {
 			return nil
